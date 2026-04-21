@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Stockfish</title>
+    
+    <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.css">
+    <script src="https://unpkg.com/@chrisoakman/chessboardjs@1.0.0/dist/chessboard-1.0.0.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    
+    <style>
+        /* LIGHT THEME */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f4f6f8; color: #2c3e50; display: flex; flex-direction: column; align-items: center; padding: 20px; }
+        .main-layout { display: flex; gap: 20px; align-items: flex-start; margin-top: 20px; position: relative; }
+        
+        .game-wrapper { display: flex; gap: 15px; align-items: stretch; }
+        #myBoard { width: 450px; border: 5px solid #bdc3c7; border-radius: 5px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); background: white; }
+        
+        /* Eval Bar Styles */
+        .eval-wrapper { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+        .eval-badge { background: #ffffff; border: 1px solid #bdc3c7; border-radius: 4px; padding: 6px 2px; font-size: 13px; font-weight: bold; width: 45px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); color: #2c3e50;}
+        .eval-bar { width: 25px; height: 450px; background: #34495e; border-radius: 4px; overflow: hidden; position: relative; border: 2px solid #bdc3c7; box-shadow: inset 0 2px 5px rgba(0,0,0,0.5); }
+        .eval-fill { background: #ecf0f1; width: 100%; position: absolute; bottom: 0; height: 50%; transition: height 0.4s ease-out; }
+
+        .sidebar { width: 300px; display: flex; flex-direction: column; gap: 15px; }
+        .info-panel { background: #ffffff; padding: 15px; border-radius: 8px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); border: 1px solid #e0e6ed; }
+        .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+        
+        button, select { padding: 10px; cursor: pointer; border: 1px solid #bdc3c7; border-radius: 4px; font-weight: bold; background: #ecf0f1; color: #2c3e50; transition: 0.2s; font-family: inherit; }
+        button:hover:not(:disabled), select:hover { background: #d5dbdb; }
+        button:disabled { opacity: 0.5; cursor: not-allowed; }
+        select { grid-column: span 2; background: #ffffff; outline: none; }
+        
+        #playWhiteBtn { background: #ecf0f1; }
+        #playBlackBtn { background: #2c3e50; color: white; }
+        #playBlackBtn:hover:not(:disabled) { background: #1a252f; }
+        
+        #undoBtn { background: #f39c12; color: white; grid-column: span 2; border: none; }
+        #undoBtn:hover:not(:disabled) { background: #e67e22; }
+
+        #resetBtn { background: #e74c3c; color: white; grid-column: span 2; border: none; }
+        #resetBtn:hover:not(:disabled) { background: #c0392b; }
+        #status { color: #2980b9; font-weight: bold; }
+        
+        /* Promotion Modal Styles */
+        #promoModal { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #ffffff; padding: 20px; border-radius: 8px; border: 2px solid #3498db; box-shadow: 0 10px 40px rgba(0,0,0,0.3); z-index: 1000; text-align: center; }
+        #promoModal h3 { margin-top: 0; color: #2c3e50; }
+        .promo-options { display: flex; gap: 10px; justify-content: center; }
+        .promo-btn { background: #ecf0f1; padding: 15px 20px; font-size: 16px; border: 1px solid #bdc3c7; color: #2c3e50; }
+        .promo-btn:hover { background: #3498db; color: white; border-color: #2980b9; }
+
+        /* Highlight Styles */
+        .highlight-last { background-color: rgba(241, 196, 15, 0.4) !important; }
+        .highlight-selected { background-color: rgba(46, 204, 113, 0.5) !important; }
+        .legal-move::after { content: ''; position: absolute; top: 50%; left: 50%; width: 20%; height: 20%; background: rgba(0,0,0,0.3); border-radius: 50%; transform: translate(-50%, -50%); }
+    </style>
+</head>
+<body>
+
+    <h1>Stockfish</h1>
+
+    <div class="main-layout">
+        <div id="promoModal">
+            <h3>Choose Promotion</h3>
+            <div class="promo-options">
+                <button class="promo-btn" data-piece="q">Queen</button>
+                <button class="promo-btn" data-piece="r">Rook</button>
+                <button class="promo-btn" data-piece="b">Bishop</button>
+                <button class="promo-btn" data-piece="n">Knight</button>
+            </div>
+        </div>
+
+        <div class="game-wrapper">
+            <div class="eval-wrapper">
+                <div id="evalText" class="eval-badge">0.00</div>
+                <div class="eval-bar">
+                    <div id="evalFill" class="eval-fill"></div>
+                </div>
+            </div>
+            <div id="myBoard"></div>
+        </div>
+        
+        <div class="sidebar">
+            <div class="info-panel">
+                <p><strong>Status:</strong> <span id="status">White to move</span></p>
+                <p><strong>Last Source:</strong> <span id="source">New Game</span></p>
+            </div>
+            
+            <div class="controls">
+                <select id="difficulty">
+                    <option value="chatbot">Difficulty: AI Chatbot</option>
+                    <option value="worstfish">Difficulty: Worstfish</option>
+                    <option value="1|5|0">Difficulty: Beginner</option>
+                    <option value="10|10|1">Difficulty: Medium</option>
+                    <option value="15|12|1">Difficulty: Hard</option>
+                    <option value="20|15|1" selected>Difficulty: Grandmaster</option>
+                </select>
+                <button id="playWhiteBtn">Play White</button>
+                <button id="playBlackBtn">Play Black</button>
+                <button id="flipBtn">Flip Board</button>
+                <button id="undoBtn">Undo Move</button>
+                <button id="resetBtn">Reset Game</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        var board = null;
+        var game = new Chess();
+        var playerColor = 'w';
+        window.selectedSq = null;
+        
+        // State variables
+        var engineThinking = false;
+        var sfSkillLevel = 20;
+        var sfDepth = 15;
+        var useBook = true;
+        var isChatbotMode = false;
+        var isWorstfish = false;
+        var pendingPromoMove = null;
+        
+        var worstMove = null;
+        var maxMultiPvFound = 0;
+        var currentEvalPercent = 50;
+        
+        var thinkingInterval = null;
+
+        // --- STOCKFISH SETUP ---
+        var workerData = new Blob(["importScripts('https://cdnjs.cloudflare.com/ajax/libs/stockfish.js/10.0.0/stockfish.js');"], { type: "text/javascript" });
+        var stockfish = new Worker(window.URL.createObjectURL(workerData));
+        stockfish.postMessage('setoption name Skill Level value ' + sfSkillLevel);
+
+        // --- ANIMATION HELPERS ---
+        function startThinkingAnimation(baseText) {
+            stopThinkingAnimation();
+            let dotCount = 1;
+            $('#status').text(baseText + ".");
+            thinkingInterval = setInterval(() => {
+                dotCount = (dotCount % 3) + 1;
+                $('#status').text(baseText + ".".repeat(dotCount));
+            }, 400); 
+        }
+
+        function stopThinkingAnimation() {
+            if (thinkingInterval) {
+                clearInterval(thinkingInterval);
+                thinkingInterval = null;
+            }
+        }
+
+        function updateEval(type, value, turnColor) {
+            let text = "";
+            let percentage = 50;
+            
+            if (type === 'mate') {
+                let mateIn = parseInt(value);
+                let whiteWinning = (turnColor === 'w' && mateIn > 0) || (turnColor === 'b' && mateIn < 0);
+                percentage = whiteWinning ? 100 : 0;
+                text = "M" + Math.abs(mateIn);
+            } else {
+                let cp = parseInt(value);
+                let whiteCp = turnColor === 'w' ? cp : -cp;
+                let pawns = whiteCp / 100;
+                text = pawns > 0 ? "+" + pawns.toFixed(2) : pawns.toFixed(2);
+                if (pawns === 0) text = "0.00";
+                
+                percentage = 50 + (pawns * 5); 
+                percentage = Math.max(0, Math.min(100, percentage));
+            }
+
+            $('#evalText').text(text);
+            currentEvalPercent = percentage;
+            applyEvalVisuals();
+        }
+
+        function applyEvalVisuals() {
+            let isFlipped = board.orientation() === 'black';
+            let fillHeight = isFlipped ? (100 - currentEvalPercent) : currentEvalPercent;
+            $('#evalFill').css('height', fillHeight + '%');
+        }
+
+        stockfish.onmessage = function(e) {
+            var msg = e.data;
+
+            if (msg.startsWith('info depth')) {
+                let scoreMatch = msg.match(/score (cp|mate) (-?\d+)/);
+                if (scoreMatch) {
+                    let isMultiPv = msg.includes('multipv');
+                    if (!isMultiPv || msg.includes('multipv 1')) {
+                        updateEval(scoreMatch[1], scoreMatch[2], game.turn());
+                    }
+                }
+            }
+
+            if (msg.includes("bestmove (none)")) {
+                engineThinking = false;
+                updateStatus();
+                return;
+            }
+
+            if (isWorstfish) {
+                if (msg.startsWith('info depth')) {
+                    let depthMatch = msg.match(/depth\s(\d+)/);
+                    let mpvMatch = msg.match(/multipv\s(\d+)/);
+                    let pvMatch = msg.match(/pv\s([a-h][1-8][a-h][1-8][qrbn]?)/);
+
+                    if (depthMatch && mpvMatch && pvMatch) {
+                        let d = parseInt(depthMatch[1]);
+                        let mpv = parseInt(mpvMatch[1]);
+                        let moveStr = pvMatch[1];
+
+                        if (d >= 4 && mpv >= maxMultiPvFound) {
+                            maxMultiPvFound = mpv;
+                            worstMove = { 
+                                from: moveStr.substring(0, 2), 
+                                to: moveStr.substring(2, 4), 
+                                promo: moveStr[4] || 'q' 
+                            };
+                        }
+                    }
+                }
+
+                if (msg.startsWith('bestmove')) {
+                    engineThinking = false;
+                    stockfish.postMessage('setoption name MultiPV value 1'); 
+                    
+                    if (worstMove && game.turn() !== playerColor) {
+                        executeMove(worstMove.from, worstMove.to, worstMove.promo, "Worstfish");
+                    } else if (game.turn() !== playerColor) {
+                        var possibleMoves = game.moves({ verbose: true });
+                        if(possibleMoves.length > 0) {
+                            var rm = possibleMoves[Math.floor(Math.random() * possibleMoves.length)];
+                            executeMove(rm.from, rm.to, rm.promotion || 'q', "Worstfish (Fallback)");
+                        }
+                    }
+                }
+                return; 
+            }
+
+            var moveMatch = msg.match(/^bestmove\s([a-h][1-8])([a-h][1-8])([qrbn])?/);
+            if (moveMatch && game.turn() !== playerColor && !isWorstfish) {
+                engineThinking = false;
+                executeMove(moveMatch[1], moveMatch[2], moveMatch[3] || 'q', "Stockfish 10");
+            }
+        };
+
+        const localBook = {
+            "": ["e2e4", "d2d4", "c2c4", "g1f3"], 
+            "e2e4": ["c7c5", "e7e5", "e7e6", "c7c6", "d7d6", "g8f6", "d7d5"], 
+            "d2d4": ["d7d5", "g8f6", "e7e6", "f7f5"],
+            "c2c4": ["e7e5", "c7c5", "g8f6", "e7e6"],
+            "g1f3": ["d7d5", "g8f6", "c7c5"]
+        };
+
+        function triggerComputerMove() {
+            if (game.game_over()) return;
+            engineThinking = true;
+
+            if (isWorstfish) {
+                var numMoves = game.moves().length;
+                if (numMoves === 0) return;
+                if (numMoves === 1) {
+                    var move = game.moves({verbose: true})[0];
+                    startThinkingAnimation("Worstfish (Forced Move)");
+                    setTimeout(function() {
+                        engineThinking = false;
+                        executeMove(move.from, move.to, move.promotion || 'q', "Worstfish (Forced)");
+                    }, 250);
+                    return;
+                }
+
+                maxMultiPvFound = 0;
+                worstMove = null;
+                startThinkingAnimation("Worstfish (Calculating)");
+                
+                stockfish.postMessage('setoption name MultiPV value ' + numMoves);
+                stockfish.postMessage('position fen ' + game.fen());
+                stockfish.postMessage('go depth 4'); 
+                return;
+            }
+
+            var history = game.history({ verbose: true }).map(m => m.from + m.to + (m.promotion || '')).join(',');
+            if (useBook && localBook[history]) {
+                var choices = localBook[history];
+                var moveStr = choices[Math.floor(Math.random() * choices.length)];
+                startThinkingAnimation("Thinking"); 
+                setTimeout(() => {
+                    engineThinking = false;
+                    executeMove(moveStr.slice(0,2), moveStr.slice(2,4), moveStr[4] || 'q', "Opening Book");
+                }, 400); 
+            } else {
+                startThinkingAnimation("Thinking");
+                stockfish.postMessage('position fen ' + game.fen());
+                stockfish.postMessage('go depth ' + sfDepth);
+            }
+        }
+
+        function executeMove(from, to, promo, src) {
+            var move = game.move({ from: from, to: to, promotion: promo });
+            if (move) {
+                board.position(game.fen());
+                $('#source').text(src);
+                updateStatus();
+                highlightLast(from, to);
+            }
+        }
+
+        function highlightLast(from, to) {
+            $('.square-55d63').removeClass('highlight-last');
+            if(from && to) {
+                $('.square-' + from).addClass('highlight-last');
+                $('.square-' + to).addClass('highlight-last');
+            }
+        }
+
+        function finalizeUserMove(toSquare, promotionPiece) {
+            var move = game.move({ from: window.selectedSq, to: toSquare, promotion: promotionPiece });
+            board.position(game.fen());
+            
+            $('.square-55d63').removeClass('legal-move highlight-selected');
+            highlightLast(move.from, move.to);
+            window.selectedSq = null;
+            
+            updateStatus();
+            setTimeout(triggerComputerMove, 250);
+        }
+
+        function onSquareClick() {
+            if (game.game_over() || game.turn() !== playerColor || engineThinking) return;
+            
+            var square = $(this).attr('data-square');
+            var piece = game.get(square);
+            var selectedPiece = window.selectedSq ? game.get(window.selectedSq) : null;
+
+            if ($('.square-' + square).hasClass('legal-move')) {
+                let isPromotion = selectedPiece && selectedPiece.type === 'p' && 
+                                 ((game.turn() === 'w' && square[1] === '8') || 
+                                  (game.turn() === 'b' && square[1] === '1'));
+                
+                if (isPromotion) {
+                    pendingPromoMove = square;
+                    $('#promoModal').fadeIn(200);
+                    return; 
+                }
+
+                finalizeUserMove(square, 'q');
+                return;
+            }
+
+            $('.square-55d63').removeClass('legal-move highlight-selected');
+            window.selectedSq = null; 
+
+            if (piece && piece.color === playerColor) {
+                window.selectedSq = square;
+                $('.square-' + square).addClass('highlight-selected');
+                game.moves({ square: square, verbose: true }).forEach(m => {
+                    $('.square-' + m.to).addClass('legal-move');
+                });
+            }
+        }
+
+        function updateStatus() {
+            stopThinkingAnimation(); 
+            
+            var status = 'White to move';
+            if (game.turn() === 'b') status = 'Black to move';
+            if (game.in_checkmate()) status = 'Game Over - Checkmate';
+            else if (game.in_draw()) status = 'Game Over - Draw';
+            $('#status').text(status);
+        }
+
+        function resetEval() {
+            currentEvalPercent = 50;
+            $('#evalText').text("0.00");
+            applyEvalVisuals();
+        }
+
+        function applyDifficultySettings() {
+            var val = $('#difficulty').val();
+            
+            isChatbotMode = false;
+            isWorstfish = false;
+            stockfish.postMessage('setoption name MultiPV value 1'); 
+
+            if (val === 'chatbot') {
+                isChatbotMode = true; 
+                sfSkillLevel = 20;
+                sfDepth = 15;
+                useBook = false; 
+                stockfish.postMessage('setoption name Skill Level value ' + sfSkillLevel);
+            } else if (val === 'worstfish') {
+                isWorstfish = true;
+                useBook = false;
+            } else {
+                var vals = val.split('|');
+                sfSkillLevel = parseInt(vals[0]);
+                sfDepth = parseInt(vals[1]);
+                useBook = vals[2] === '1';
+                stockfish.postMessage('setoption name Skill Level value ' + sfSkillLevel);
+            }
+            
+            if (game.turn() !== playerColor && !engineThinking) {
+                triggerComputerMove();
+            }
+        }
+
+        $(document).on('dblclick', '.square-55d63', function() {
+            if (!isChatbotMode || engineThinking || game.turn() !== playerColor) return;
+            
+            var square = $(this).attr('data-square');
+            var promptText = "Replace piece on " + square + ".\n\nEnter letter for piece:\nUppercase = White (P, N, B, R, Q, K)\nLowercase = Black (p, n, b, r, q, k)\nLeave blank to delete piece.\n\nAdd '!' to summon WITHOUT using your turn (e.g. 'Q!').";
+            var pieceStr = prompt(promptText);
+            
+            if (pieceStr !== null) {
+                var oldFen = game.fen(); // Save current state in case validation fails
+                game.remove(square); 
+                pieceStr = pieceStr.trim();
+                
+                var isFreeMove = pieceStr.includes('!');
+                pieceStr = pieceStr.replace('!', '').trim(); 
+                
+                if (pieceStr !== '') {
+                    var color = pieceStr === pieceStr.toUpperCase() ? 'w' : 'b';
+                    var type = pieceStr.toLowerCase();
+                    if (['p','n','b','r','q','k'].includes(type)) {
+                        game.put({ type: type, color: color }, square);
+                    }
+                }
+                
+                if (!isFreeMove) {
+                    var tokens = game.fen().split(' ');
+                    tokens[1] = tokens[1] === 'w' ? 'b' : 'w'; 
+                    tokens[3] = '-'; 
+                    if (tokens[1] === 'w') tokens[5] = parseInt(tokens[5]) + 1; 
+                    
+                    var newFen = tokens.join(' ');
+                    var loadSuccess = game.load(newFen);
+                    
+                    if (!loadSuccess) {
+                        // Chess.js rejected the state (e.g. you placed a piece that puts the opponent in check on your turn, which is impossible)
+                        game.load(oldFen); // Roll back
+                        alert("Invalid board state! You cannot pass the turn if it leaves an impossible state (like the opponent being in check while it's their turn to move). Use '!' to summon without passing the turn.");
+                        return;
+                    }
+
+                    board.position(game.fen());
+                    $('.square-55d63').removeClass('legal-move highlight-selected highlight-last');
+                    window.selectedSq = null;
+                    
+                    $('#source').text("Summoned Piece");
+                    updateStatus();
+                    
+                    setTimeout(triggerComputerMove, 250);
+                } else {
+                    board.position(game.fen());
+                    $('.square-55d63').removeClass('legal-move highlight-selected highlight-last');
+                    window.selectedSq = null;
+                    
+                    $('#source').text("Summoned Piece (Free)");
+                    updateStatus();
+                    
+                    stockfish.postMessage('position fen ' + game.fen());
+                    stockfish.postMessage('go depth 10'); 
+                }
+            }
+        });
+
+        $('.promo-btn').click(function() {
+            var promoPiece = $(this).attr('data-piece');
+            $('#promoModal').fadeOut(200);
+            if (pendingPromoMove) {
+                finalizeUserMove(pendingPromoMove, promoPiece);
+                pendingPromoMove = null;
+            }
+        });
+
+        $('#difficulty').change(applyDifficultySettings);
+
+        $('#undoBtn').click(() => {
+            if (engineThinking) return; 
+            game.undo(); game.undo(); 
+            board.position(game.fen());
+            $('.square-55d63').removeClass('highlight-last highlight-selected legal-move');
+            window.selectedSq = null;
+            
+            if (game.turn() !== playerColor) {
+                triggerComputerMove();
+            } else {
+                $('#source').text("Undid Move");
+                stockfish.postMessage('position fen ' + game.fen());
+                stockfish.postMessage('go depth 10');
+            }
+            updateStatus();
+        });
+
+        $('#resetBtn').click(() => { 
+            if (engineThinking) return;
+            game.reset(); 
+            board.start(); 
+            $('.square-55d63').removeClass('highlight-last highlight-selected legal-move');
+            window.selectedSq = null;
+            updateStatus(); 
+            resetEval();
+            applyDifficultySettings(); 
+        });
+
+        $('#flipBtn').click(() => { 
+            board.flip(); 
+            applyEvalVisuals(); 
+        });
+        
+        $('#playBlackBtn').click(() => { 
+            if (engineThinking) return;
+            playerColor = 'b'; 
+            board.orientation('black'); 
+            $('.square-55d63').removeClass('highlight-selected legal-move');
+            window.selectedSq = null;
+            applyEvalVisuals();
+            if(game.turn()==='w') triggerComputerMove(); 
+        });
+        
+        $('#playWhiteBtn').click(() => { 
+            if (engineThinking) return;
+            playerColor = 'w'; 
+            board.orientation('white'); 
+            $('.square-55d63').removeClass('highlight-selected legal-move');
+            window.selectedSq = null;
+            applyEvalVisuals();
+            if(game.turn()==='b') triggerComputerMove(); 
+        });
+
+        board = Chessboard('myBoard', { 
+            draggable: false, 
+            position: 'start',
+            showNotation: true, 
+            pieceTheme: 'https://chessboardjs.com/img/chesspieces/wikipedia/{piece}.png'
+        });
+        
+        $(document).on('click', '.square-55d63', onSquareClick);
+        applyDifficultySettings();
+        updateStatus();
+    </script>
+</body>
+</html>
